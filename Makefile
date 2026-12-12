@@ -7,7 +7,7 @@ all:$(TARGET)
 FLAGS=-Wall
 
 %.o : %.cpp
-	g++ $(FLAG) -c $< -o $@
+	g++ $(FLAGS) -c $< -o $@
 $(TARGET) : $(OBJS)
 	g++	$(OBJS) -lGL -lGLU -lglfw -lGLEW -o $(TARGET)
 clean:

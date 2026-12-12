@@ -80,8 +80,15 @@ int main( void )
 
     // Initialize GLEW
     glewExperimental = true; // Needed for core profile
-    if (glewInit() != GLEW_OK) {
-        fprintf(stderr, "Failed to initialize GLEW\n");
+    GLenum glewStatus = glewInit();
+#ifdef GLEW_ERROR_NO_GLX_DISPLAY
+    // GLEW 2.2.0 with libglvnd reports this even though the context is fine
+    if (glewStatus == GLEW_ERROR_NO_GLX_DISPLAY)
+        glewStatus = GLEW_OK;
+#endif
+    if (glewStatus != GLEW_OK) {
+        fprintf(stderr, "Failed to initialize GLEW: %s\n",
+                glewGetErrorString(glewStatus));
         getchar();
         glfwTerminate();
         return -1;
@@ -112,7 +119,6 @@ int main( void )
     GLuint TextID = glGetUniformLocation(programID, "mySampler");
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, Texture);
-    glUniform1i(TextID, 0);
 
     // Projection matrix : 45? Field of View, 4:3 ratio, display range : 0.1 unit <-> 100 units
     glm::mat4 Projection = glm::perspective(glm::radians(45.0f), 4.0f / 3.0f, 0.1f, 100.0f);
@@ -158,6 +164,7 @@ int main( void )
     // Use our shader
     glUseProgram(programID);
 
+    glUniform1i(TextID, 0);
     glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
     do{
         // Clear the screen
