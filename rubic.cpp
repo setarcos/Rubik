@@ -120,6 +120,8 @@ int main( void )
     // Get a handle for our "MVP" uniform
     GLuint MatrixID = glGetUniformLocation(programID, "MVP");
     GLuint RID = glGetUniformLocation(programID, "R");
+    GLuint EyeID = glGetUniformLocation(programID, "eyePosition");
+    GLuint TimeID = glGetUniformLocation(programID, "time");
 
     GLuint Texture = loadBMP_custom("r.bmp");
     GLuint TextID = glGetUniformLocation(programID, "mySampler");
@@ -132,8 +134,9 @@ int main( void )
     glm::mat4 Projection = glm::perspective(glm::radians(45.0f),
                     (float)fb_width / (float)fb_height, 0.1f, 100.0f);
     // Camera matrix
+    glm::vec3 camera(3, 2.5, 3.5); // Camera position, in World Space
     glm::mat4 View = glm::lookAt(
-                    glm::vec3(3,2.5,3.5), // Camera position, in World Space
+                    camera,
                     glm::vec3(0,0,0), // and looks at the origin
                     glm::vec3(0,1,0)  // Head is up
                            );
@@ -175,6 +178,7 @@ int main( void )
 
     glUniform1i(TextID, 0);
     glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
+    glUniform3fv(EyeID, 1, &camera[0]);
     double last_time = glfwGetTime();
     do{
         // Keep the projection in sync with the window size
@@ -195,6 +199,7 @@ int main( void )
         float dt = (float)(now - last_time);
         last_time = now;
         if (dt > 0.1f) dt = 0.1f;
+        glUniform1f(TimeID, (float)now);
 
         // Clear the screen
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
