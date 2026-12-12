@@ -28,6 +28,15 @@ void rotate_cube(unsigned char* idx, const unsigned char *face)
         idx[face[6 + i]] = tmpcube[i];
 }
 
+// Angle to turn this frame, never more than what is left of the quarter turn,
+// so a turn always lands exactly on 90 degrees regardless of the frame rate.
+float turn_step(float angle, float speed, float dt)
+{
+    float remaining = glm::radians(90.0f) - angle;
+    float step = speed * dt;
+    return step < remaining ? step : remaining;
+}
+
 int main( void )
 {
     OneCube* cube[26];
@@ -53,12 +62,11 @@ int main( void )
         {6, 7, 8, 16, 25, 24, 23, 14, 15}, // Front
         {17, 18, 19, 11, 2, 1, 0, 9, 10}, // Back
     };
-    const float speed = glm::radians(3.8f);
+    const float turn_speed = glm::radians(180.0f); // degrees per second
     // Initialise GLFW
     if( !glfwInit() )
     {
         fprintf( stderr, "Failed to initialize GLFW\n" );
-        getchar();
         return -1;
     }
 
@@ -72,7 +80,6 @@ int main( void )
     window = glfwCreateWindow( 1024, 768, "Rubik's Cube", NULL, NULL);
     if( window == NULL ){
         fprintf( stderr, "Failed to open GLFW window.\n");
-        getchar();
         glfwTerminate();
         return -1;
     }
@@ -89,7 +96,6 @@ int main( void )
     if (glewStatus != GLEW_OK) {
         fprintf(stderr, "Failed to initialize GLEW: %s\n",
                 glewGetErrorString(glewStatus));
-        getchar();
         glfwTerminate();
         return -1;
     }
@@ -120,8 +126,11 @@ int main( void )
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, Texture);
 
-    // Projection matrix : 45? Field of View, 4:3 ratio, display range : 0.1 unit <-> 100 units
-    glm::mat4 Projection = glm::perspective(glm::radians(45.0f), 4.0f / 3.0f, 0.1f, 100.0f);
+    // Projection matrix : 45? Field of View, display range : 0.1 unit <-> 100 units
+    int fb_width, fb_height;
+    glfwGetFramebufferSize(window, &fb_width, &fb_height);
+    glm::mat4 Projection = glm::perspective(glm::radians(45.0f),
+                    (float)fb_width / (float)fb_height, 0.1f, 100.0f);
     // Camera matrix
     glm::mat4 View = glm::lookAt(
                     glm::vec3(3,2.5,3.5), // Camera position, in World Space
@@ -166,16 +175,37 @@ int main( void )
 
     glUniform1i(TextID, 0);
     glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
+    double last_time = glfwGetTime();
     do{
+        // Keep the projection in sync with the window size
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+        if (width != fb_width || height != fb_height) {
+            fb_width = width;
+            fb_height = height;
+            glViewport(0, 0, width, height);
+            Projection = glm::perspective(glm::radians(45.0f),
+                            (float)width / (float)height, 0.1f, 100.0f);
+            MVP = Projection * View * Model;
+            glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
+        }
+
+        // Time based animation, clamped so a stall doesn't skip a whole turn
+        double now = glfwGetTime();
+        float dt = (float)(now - last_time);
+        last_time = now;
+        if (dt > 0.1f) dt = 0.1f;
+
         // Clear the screen
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         if (rotating) {
             if (step > 5) { // Rotate the whole cube
                 if (angle < glm::radians(90.0f)) {
-                    angle += speed;
+                    float delta = turn_step(angle, turn_speed, dt);
+                    angle += delta;
                     glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
-                        speed * ccw, dir[step - 5]);
+                        delta * ccw, dir[step - 5]);
                     for (int i = 0; i < 26; ++i)
                         cube[i]->AddAngle(rotate_speed);
                 } else {
@@ -197,9 +227,10 @@ int main( void )
                 }
             } else {  // if (step > 5)
                 if (angle < glm::radians(90.0f)) {
-                    angle += speed;
+                    float delta = turn_step(angle, turn_speed, dt);
+                    angle += delta;
                     glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
-                            speed * ccw, dir[step]);
+                            delta * ccw, dir[step]);
                     for (int i = 0; i < 9; ++i)
                         cube[cubeidx[cubeface[step][i]]]->AddAngle(rotate_speed);
                 } else {

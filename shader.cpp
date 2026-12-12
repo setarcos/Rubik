@@ -30,7 +30,6 @@ GLuint LoadShaders(const char * vertex_file_path,const char * fragment_file_path
         VertexShaderStream.close();
     }else{
         printf("Impossible to open %s. Are you in the right directory ? Don't forget to read the FAQ !\n", vertex_file_path);
-        getchar();
         return 0;
     }
 
@@ -44,7 +43,6 @@ GLuint LoadShaders(const char * vertex_file_path,const char * fragment_file_path
         FragmentShaderStream.close();
     }else{
         printf("Impossible to open %s. Are you in the right directory ? Don't forget to read the FAQ !\n", fragment_file_path);
-        getchar();
         return 0;
     }
 
@@ -130,7 +128,6 @@ GLuint loadBMP_custom(const char * imagepath){
     FILE * file = fopen(imagepath,"rb");
     if (!file){
         printf("%s could not be opened. Are you in the right directory ? Don't forget to read the FAQ !\n", imagepath);
-        getchar();
         return 0;
     }
 

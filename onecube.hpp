@@ -9,7 +9,6 @@ class OneCube
         glm::mat4 angle;
         GLuint theta;
 
-        float fit(float f);
     public:
         OneCube(float x, float y, float z);
         ~OneCube(void);
