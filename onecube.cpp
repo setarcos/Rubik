@@ -1,6 +1,7 @@
 #include "onecube.hpp"
 #include <GL/glew.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <cmath>
 #include <cstdio>
 
 OneCube::OneCube(float x, float y, float z): vbo(0),
@@ -58,27 +59,19 @@ void OneCube::Init(GLuint m)
         }
     }
 
-    /* Embed texture UV coordinate in the color attribute. */
-    if ((px == 0) && (abs(py - 0.6) < 0.1) && (pz == 0)) {
-        vbodata[8 * 18 + 3] = 2.0f;
-        vbodata[8 * 18 + 4] = 1.0f;
-        vbodata[8 * 18 + 5] = 0.0f;
-        vbodata[8 * 18 + 9] = 2.0f;
-        vbodata[8 * 18 + 10] = 1.0f;
-        vbodata[8 * 18 + 11] = 1.0f;
-        vbodata[8 * 18 + 15] = 2.0f;
-        vbodata[8 * 18 + 16] = 0.0f;
-        vbodata[8 * 18 + 17] = 1.0f;
-
-        vbodata[9 * 18 + 3] = 2.0f;
-        vbodata[9 * 18 + 4] = 1.0f;
-        vbodata[9 * 18 + 5] = 0.0f;
-        vbodata[9 * 18 + 9] = 2.0f;
-        vbodata[9 * 18 + 10] = 0.0f;
-        vbodata[9 * 18 + 11] = 1.0f;
-        vbodata[9 * 18 + 15] = 2.0f;
-        vbodata[9 * 18 + 16] = 0.0f;
-        vbodata[9 * 18 + 17] = 0.0f;
+    /* Embed texture UV coordinate in the color attribute of the top face of
+       the middle top cube. Face 4 of the array above is its Top face, r > 1
+       tells the fragment shader that g and b hold the UV coordinates. */
+    if ((px == 0) && (std::abs(py - 0.6) < 0.1) && (pz == 0)) {
+        static const float uv[6][2] = {
+            {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
+            {1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f},
+        };
+        for (int j = 0; j < 6; ++j) {
+            vbodata[4 * 36 + j * 6 + 3] = 2.0f;
+            vbodata[4 * 36 + j * 6 + 4] = uv[j][0];
+            vbodata[4 * 36 + j * 6 + 5] = uv[j][1];
+        }
     }
 
     glGenBuffers(1, &vbo);
@@ -129,7 +122,7 @@ void OneCube::FitAngle(void)
         for (int j = 0; j < 4; ++j) {
             if (angle[i][j] > 0.99) angle[i][j] = 1;
             if (angle[i][j] < -0.99) angle[i][j] = -1;
-            if (abs(angle[i][j]) < 0.1) angle[i][j] = 0;
+            if (std::abs(angle[i][j]) < 0.1) angle[i][j] = 0;
         }
     }
 }

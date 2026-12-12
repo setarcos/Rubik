@@ -42,6 +42,10 @@ GLuint LoadShaders(const char * vertex_file_path,const char * fragment_file_path
         sstr << FragmentShaderStream.rdbuf();
         FragmentShaderCode = sstr.str();
         FragmentShaderStream.close();
+    }else{
+        printf("Impossible to open %s. Are you in the right directory ? Don't forget to read the FAQ !\n", fragment_file_path);
+        getchar();
+        return 0;
     }
 
     GLint Result = GL_FALSE;
@@ -102,6 +106,14 @@ GLuint LoadShaders(const char * vertex_file_path,const char * fragment_file_path
     return ProgramID;
 }
 
+// BMP stores its header fields as little-endian 32 bit integers, which are
+// neither aligned nor safe to read through an int pointer on every platform.
+static unsigned int read_u32_le(const unsigned char * p)
+{
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+           ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
 GLuint loadBMP_custom(const char * imagepath){
 
     printf("Reading image %s\n", imagepath);
@@ -137,24 +149,32 @@ GLuint loadBMP_custom(const char * imagepath){
         return 0;
     }
     // Make sure this is a 24bpp file
-    if ( *(int*)&(header[0x1E])!=0  )         {printf("Not a correct BMP file\n");    fclose(file); return 0;}
-    if ( *(int*)&(header[0x1C])!=24 )         {printf("Not a correct BMP file\n");    fclose(file); return 0;}
+    if ( read_u32_le(&header[0x1E])!=0  )     {printf("Not a correct BMP file\n");    fclose(file); return 0;}
+    if ( read_u32_le(&header[0x1C])!=24 )     {printf("Not a correct BMP file\n");    fclose(file); return 0;}
 
     // Read the information about the image
-    dataPos    = *(int*)&(header[0x0A]);
-    imageSize  = *(int*)&(header[0x22]);
-    width      = *(int*)&(header[0x12]);
-    height     = *(int*)&(header[0x16]);
+    dataPos    = read_u32_le(&header[0x0A]);
+    imageSize  = read_u32_le(&header[0x22]);
+    width      = read_u32_le(&header[0x12]);
+    height     = read_u32_le(&header[0x16]);
 
-    // Some BMP files are misformatted, guess missing information
-    if (imageSize==0)    imageSize=width*height*3; // 3 : one byte for each Red, Green and Blue component
+    // Some BMP files are misformatted, guess missing information.
+    // Rows are padded to a 4 byte boundary, which is also what the default
+    // GL_UNPACK_ALIGNMENT expects.
+    unsigned int rowSize = (width * 3 + 3) & ~3u; // 3 : one byte for each Red, Green and Blue component
+    if (imageSize==0)    imageSize=rowSize*height;
     if (dataPos==0)      dataPos= 54; // The BMP header is done that way
 
     // Create a buffer
     data = new unsigned char [imageSize];
     fseek(file, dataPos, SEEK_SET);
     // Read the actual data from the file into the buffer
-    fread(data,1,imageSize,file);
+    if ( fread(data,1,imageSize,file)!=imageSize ){
+        printf("%s is truncated\n", imagepath);
+        delete [] data;
+        fclose(file);
+        return 0;
+    }
 
     // Everything is in memory now, the file can be closed.
     fclose (file);

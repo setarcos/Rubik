@@ -241,8 +241,10 @@ int main( void )
     // Cleanup VBO and shader
     glDeleteProgram(programID);
     glDeleteVertexArrays(1, &VertexArrayID);
+    glDeleteTextures(1, &Texture);
 
     // Close OpenGL window and terminate GLFW
+    glfwDestroyWindow(window);
     glfwTerminate();
 
     return 0;
