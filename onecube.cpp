@@ -17,26 +17,6 @@ OneCube::~OneCube(void)
 void OneCube::Init(GLuint m)
 {
     theta = m;
-    static char vertices[] = {
-        -1,-1,-1, -1,-1, 1, -1, 1, 1,
-        -1,-1,-1, -1, 1, 1, -1, 1,-1, // Left
-
-         1, 1, 1, 1,-1,-1, 1, 1,-1,
-         1,-1,-1, 1, 1, 1, 1,-1, 1, // Right
-
-         1, 1,-1, -1,-1,-1, -1, 1,-1,
-         1, 1,-1, 1,-1,-1, -1,-1,-1, // Back
-
-        -1, 1, 1, -1,-1, 1, 1,-1, 1,
-         1, 1, 1, -1, 1, 1, 1,-1, 1, // Front
-
-         1, 1, 1, 1, 1,-1, -1, 1,-1,
-         1, 1, 1, -1, 1,-1, -1, 1, 1, // Top
-
-         1,-1, 1, -1,-1,-1, 1,-1,-1,
-         1,-1, 1, -1,-1, 1, -1,-1,-1, // Bottom
-    };
-
     GLfloat vbodata[12 * 3 * 6];
     static const GLfloat basec[] =
     {
@@ -49,28 +29,74 @@ void OneCube::Init(GLuint m)
     };
     static const float CS = 0.29f;
 
+    /* A face that points at a neighbour is only ever seen edge on, through the
+       gap between two small cubes, and the ends of that gap are the two edges
+       this face shares with outer faces. Paint an edge in the sticker colour it
+       runs along, so both sides of the gap continue the faces around it. A face
+       that ends on two different stickers is split along the diagonal that runs
+       through the corner where they meet, which leaves each sticker its own
+       half instead of smearing the two together. */
+    const bool outer[6] = {
+        px < -0.5f, px > 0.5f, pz < -0.5f, pz > 0.5f, py > 0.5f, py < -0.5f,
+    };
+    static const int faxis[6] = {0, 0, 2, 2, 1, 1};      // -x, +x, -z, +z, +y, -y
+    static const int fsign[6] = {-1, 1, -1, 1, 1, -1};
+    static const int faceidx[3][2] = {{0, 1}, {5, 4}, {2, 3}};  // [axis][sign > 0]
+
+    int sticker = 0;  // what faces buried inside the cube fall back to
+    for (int i = 0; i < 6; ++i)
+        if (outer[i]) { sticker = i; break; }
+
     for (int i = 0; i < 6; ++i) {
+        const int n = faxis[i], u = (n + 1) % 3, v = (n + 2) % 3;
+
+        /* Where the two families of edges end up on the hull (su and sv are
+           whichever side of the face that is) and in which sticker colour. A
+           face with only one end is painted in that colour everywhere. */
+        int su = 1, sv = 1, cu = i, cv = i;  // a sticker is one colour
+        if (!outer[i]) {
+            su = 0;
+            sv = 0;
+            cu = sticker;
+            cv = sticker;
+            if (outer[faceidx[u][1]]) { su =  1; cu = faceidx[u][1]; }
+            else if (outer[faceidx[u][0]]) { su = -1; cu = faceidx[u][0]; }
+            if (outer[faceidx[v][1]]) { sv =  1; cv = faceidx[v][1]; }
+            else if (outer[faceidx[v][0]]) { sv = -1; cv = faceidx[v][0]; }
+            if (!su) { su = sv ? sv : 1; cu = cv; }
+            if (!sv) { sv = su; cv = cu; }
+        }
+
+        /* Triangle 1 holds the edge on the u side, triangle 2 the one on the v
+           side, and the corner they share ends up on the diagonal. */
+        const int corner[6][2] = {
+            {su, sv}, {su, -sv}, {-su, -sv},
+            {su, sv}, {-su, -sv}, {-su, sv},
+        };
         for (int j = 0; j < 6; ++j) {
-            vbodata[i * 36 + j * 6] = vertices[i * 18 + j * 3] * CS + px;
-            vbodata[i * 36 + j * 6 + 1] = vertices[i * 18 + j * 3 + 1] * CS + py;
-            vbodata[i * 36 + j * 6 + 2] = vertices[i * 18 + j * 3 + 2] * CS + pz;
+            GLfloat p[3];
+            p[n] = (GLfloat)fsign[i];
+            p[u] = (GLfloat)corner[j][0];
+            p[v] = (GLfloat)corner[j][1];
+            const GLfloat *col = basec + (j < 3 ? cu : cv) * 3;
+            vbodata[i * 36 + j * 6] = p[0] * CS + px;
+            vbodata[i * 36 + j * 6 + 1] = p[1] * CS + py;
+            vbodata[i * 36 + j * 6 + 2] = p[2] * CS + pz;
             for (int k = 0; k < 3; ++ k)
-                vbodata[i * 36 + j * 6 + 3 + k] = basec[i * 3 + k];
+                vbodata[i * 36 + j * 6 + 3 + k] = col[k];
         }
     }
 
     /* Embed texture UV coordinate in the color attribute of the top face of
-       the middle top cube. Face 4 of the array above is its Top face, r > 1
-       tells the fragment shader that g and b hold the UV coordinates. */
+       the middle top cube. Face 4 is its Top face, r > 1 tells the fragment
+       shader that g and b hold the UV coordinates. */
     if ((px == 0) && (std::abs(py - 0.6) < 0.1) && (pz == 0)) {
-        static const float uv[6][2] = {
-            {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
-            {1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f},
-        };
         for (int j = 0; j < 6; ++j) {
-            vbodata[4 * 36 + j * 6 + 3] = 2.0f;
-            vbodata[4 * 36 + j * 6 + 4] = uv[j][0];
-            vbodata[4 * 36 + j * 6 + 5] = uv[j][1];
+            GLfloat *vert = &vbodata[4 * 36 + j * 6];
+            /* this cube sits on the y axis, so x and z are the face coords */
+            vert[3] = 2.0f;
+            vert[4] = (vert[0] / CS + 1.0f) * 0.5f;
+            vert[5] = (1.0f - vert[2] / CS) * 0.5f;
         }
     }
 
