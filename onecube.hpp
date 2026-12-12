@@ -8,6 +8,7 @@ class OneCube
         float px, py, pz;
         glm::mat4 angle;
         GLuint theta;
+        GLsizei vcount;
 
     public:
         OneCube(float x, float y, float z);

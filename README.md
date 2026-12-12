@@ -59,6 +59,13 @@ the front of the scene.
 - Every cubie owns a VBO and a 4x4 rotation matrix. A face turn applies the
   same rotation to the 9 affected cubies and then permutes the cubie ids of
   that layer.
+- A cubie is a rounded box, not a cube: the flat part of every face stops short
+  of the hull and two strips carry the surface round each edge, so no edge is
+  left razor sharp. Only the edges that show on the outside of the cube get a
+  round; the ones inside a seam stay sharp, which is what lets those rounds run
+  at full width right up to the cubie next door. The faces buried in a seam are
+  painted in the sticker colours they run towards, half each, so a seam reads as
+  a continuation of the faces around it.
 - The texture on the top middle cubie is `r.bmp`, a 24 bit BMP loaded by hand
   without any image library.
 
