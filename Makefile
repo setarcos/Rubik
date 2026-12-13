@@ -4,7 +4,7 @@ OBJS := $(patsubst %.cpp,%.o, $(SRC))
 
 all:$(TARGET)
 
-FLAGS=-Wall
+FLAGS=-Wall -O2
 
 %.o : %.cpp
 	g++ $(FLAGS) -c $< -o $@
