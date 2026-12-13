@@ -261,11 +261,15 @@ int main( void )
     bool solve_wanted = false;
 
     // A scramble is twenty turns of the layers, never the same layer twice in a
-    // row, which is enough shuffling to look like a proper mess.
+    // row, which is enough shuffling to look like a proper mess. It is applied
+    // straight away rather than played back as a plan: the player asked for a
+    // mess, not for the shuffling to be watched.
     srand((unsigned)time(NULL));
     auto scramble = [&](int turns) {
         plan.clear();
         plan_done = 0;
+        plan_active = false;
+        paused = false;
         int last = -1;
         for (int i = 0; i < turns; ++i) {
             int face;
@@ -273,12 +277,19 @@ int main( void )
                 face = rand() % 6;
             } while (face == last);
             last = face;
-            FaceMove m = {(unsigned char)face,
-                          (signed char)((rand() & 1) ? -1 : 1)};
-            plan.push_back(m);
+            // Counter clockwise is one step round, clockwise is three, which
+            // is also how far the cubies themselves have to be turned.
+            const int times = (rand() & 1) ? 1 : 3;
+            const glm::mat4 rot = glm::rotate(glm::mat4(1.0f),
+                    glm::radians(90.0f) * times, dir[face]);
+            for (int j = 0; j < 9; ++j) {
+                OneCube *c = cube[cubeidx[cubeface[face][j]]];
+                c->AddAngle(rot);
+                c->FitAngle();
+            }
+            for (int t = 0; t < times; ++t)
+                rotate_cube(cubeidx, cubeface[face]);
         }
-        plan_active = true;
-        paused = false;
     };
 
     auto solve = [&]() {
@@ -391,7 +402,10 @@ int main( void )
 
         // Keys that start something: a scramble, a solution, a pause, or one
         // step of a plan in either direction.
-        if (just_pressed(GLFW_KEY_P)) scramble(20);
+        if (just_pressed(GLFW_KEY_P) && !rotating) {
+            scramble(20);
+            check_solved();
+        }
         if (just_pressed(GLFW_KEY_S)) solve_wanted = true;
         if (just_pressed(GLFW_KEY_SPACE) && plan_active) paused = !paused;
         if (just_pressed(GLFW_KEY_RIGHT) && plan_active && !rotating &&
