@@ -1,6 +1,9 @@
 // Include standard headers
 #include <stdio.h>
 #include <stdlib.h>
+#include <cmath>
+#include <ctime>
+#include <vector>
 
 // Include GLEW
 #include <GL/glew.h>
@@ -14,8 +17,10 @@ GLFWwindow* window;
 #include <glm/gtc/matrix_transform.hpp>
 using namespace glm;
 
+#include "cube.hpp"
 #include "onecube.hpp"
 #include "shader.hpp"
+#include "text.hpp"
 
 void rotate_cube(unsigned char* idx, const unsigned char *face)
 {
@@ -28,13 +33,25 @@ void rotate_cube(unsigned char* idx, const unsigned char *face)
         idx[face[6 + i]] = tmpcube[i];
 }
 
-// Angle to turn this frame, never more than what is left of the quarter turn,
-// so a turn always lands exactly on 90 degrees regardless of the frame rate.
-float turn_step(float angle, float speed, float dt)
+// Angle to turn this frame, never more than what is left of the turn,
+// so a turn always lands exactly on its target regardless of the frame rate.
+float turn_step(float angle, float target, float speed, float dt)
 {
-    float remaining = glm::radians(90.0f) - angle;
+    float remaining = target - angle;
     float step = speed * dt;
     return step < remaining ? step : remaining;
+}
+
+// How far a move of a plan turns, and which way: a whole number of quarter
+// turns, the sign saying counter clockwise for positive.
+int move_quarters(const FaceMove& m)
+{
+    return (m.quarter == 2 || m.quarter == -2) ? 2 : 1;
+}
+
+int move_way(const FaceMove& m)
+{
+    return m.quarter > 0 ? 1 : -1;
 }
 
 int main( void )
@@ -63,6 +80,7 @@ int main( void )
         {17, 18, 19, 11, 2, 1, 0, 9, 10}, // Back
     };
     const float turn_speed = glm::radians(180.0f); // degrees per second
+    const float plan_speed = glm::radians(360.0f); // a scramble or a solution
     // Initialise GLFW
     if( !glfwInit() )
     {
@@ -133,8 +151,14 @@ int main( void )
     glfwGetFramebufferSize(window, &fb_width, &fb_height);
     glm::mat4 Projection = glm::perspective(glm::radians(45.0f),
                     (float)fb_width / (float)fb_height, 0.1f, 100.0f);
-    // Camera matrix
-    glm::vec3 camera(3, 2.5, 3.5); // Camera position, in World Space
+    // Camera matrix : orbit around the origin at a fixed distance, so a mouse
+    // drag only changes the two angles below.
+    const float cam_dist = glm::length(glm::vec3(3.0f, 2.5f, 3.5f));
+    float cam_yaw = std::atan2(3.0f, 3.5f);
+    float cam_pitch = std::asin(2.5f / cam_dist);
+    glm::vec3 camera(cam_dist * std::cos(cam_pitch) * std::sin(cam_yaw),
+                     cam_dist * std::sin(cam_pitch),
+                     cam_dist * std::cos(cam_pitch) * std::cos(cam_yaw));
     glm::mat4 View = glm::lookAt(
                     camera,
                     glm::vec3(0,0,0), // and looks at the origin
@@ -150,8 +174,10 @@ int main( void )
                 cubepos[i * 3 + 1] * 0.6, cubepos[i * 3 + 2] * 0.6);
         cube[i]->Init(RID);
     }
-    GLfloat angle = 0;
-    int step = 0;
+
+    Text* sign = new Text();
+    sign->Init();
+
     glm::vec3 dir[] = {
         glm::vec3(0, 1, 0),
         glm::vec3(0, -1, 0),
@@ -160,7 +186,6 @@ int main( void )
         glm::vec3(0, 0, 1),
         glm::vec3(0, 0, -1),
     };
-    bool rotating = false;
     int control_keys[] = {
         GLFW_KEY_U, GLFW_KEY_D, GLFW_KEY_L, GLFW_KEY_R,
         GLFW_KEY_F, GLFW_KEY_B, GLFW_KEY_A, GLFW_KEY_W,
@@ -171,16 +196,152 @@ int main( void )
         {2, 5, 3, 4},  // L, B, R, F
         {0, 5, 1, 4},  // U, B, D, F
     };
-    char ccw = 1;
+
+    // A turn in progress: which layer, which way, how far, and how fast.
+    bool rotating = false;
+    int step = 0;
+    int ccw = 1;
+    int quarter_turns = 1;
+    float angle = 0.0f;
+    float target = glm::radians(90.0f);
+    float speed = turn_speed;
+    auto start_turn = [&](int face, int direction, int quarters, float spd) {
+        step = face;
+        ccw = direction;
+        quarter_turns = quarters;
+        angle = 0.0f;
+        target = glm::radians(90.0f * quarters);
+        speed = spd;
+        rotating = true;
+    };
+
+    /* The cube as the solver sees it: the colour drawn on every sticker. A
+       cubie's place in the grid is where its own turns have carried it, not
+       the slot its id was last put in, because rotating the whole cube moves
+       every cubie without touching the ids. */
+    unsigned char sticker[6][9];
+    auto read_stickers = [&]() {
+        for (int o = 0; o < 26; ++o) {
+            const glm::mat4 &a = cube[o]->Angle();
+            int pos[3];
+            for (int k = 0; k < 3; ++k)
+                pos[k] = (int)std::lround(a[0][k] * cubepos[o * 3] +
+                                          a[1][k] * cubepos[o * 3 + 1] +
+                                          a[2][k] * cubepos[o * 3 + 2]);
+            for (int f = 0; f < 6; ++f) {
+                int normal[3];
+                const int k = StickerOnFace(f, pos, normal);
+                if (k >= 0) sticker[f][k] = cube[o]->StickerToward(normal);
+            }
+        }
+    };
+
+    /* Which turn code index turns a face of the world: a whole cube rotation
+       permutes dir with the keys but leaves the layers where they are, so while
+       the key that plays a layer keeps meaning the same thing, the index does
+       not. The solver names faces as they lie in the world. */
+    auto turn_index = [&](int face) {
+        int centre[3], normal[3];
+        StickerSlot(face, 1, 1, centre, normal);
+        for (int k = 0; k < 6; ++k)
+            if (dir[k][0] == normal[0] && dir[k][1] == normal[1] &&
+                dir[k][2] == normal[2])
+                return k;
+        return face;
+    };
+
+    /* A scramble or a solution, played one turn at a time, both kept as turn
+       code indices so playing them needs no further thought. The player may
+       pause it, step through it in either direction, or simply take over by
+       turning a face by hand, which drops the rest of it. */
+    std::vector<FaceMove> plan;
+    size_t plan_done = 0;
+    bool plan_active = false;
+    bool paused = false;
+    bool solve_wanted = false;
+
+    // A scramble is twenty turns of the layers, never the same layer twice in a
+    // row, which is enough shuffling to look like a proper mess.
+    srand((unsigned)time(NULL));
+    auto scramble = [&](int turns) {
+        plan.clear();
+        plan_done = 0;
+        int last = -1;
+        for (int i = 0; i < turns; ++i) {
+            int face;
+            do {
+                face = rand() % 6;
+            } while (face == last);
+            last = face;
+            FaceMove m = {(unsigned char)face,
+                          (signed char)((rand() & 1) ? -1 : 1)};
+            plan.push_back(m);
+        }
+        plan_active = true;
+        paused = false;
+    };
+
+    auto solve = [&]() {
+        read_stickers();
+        plan.clear();
+        plan_done = 0;
+        if (!SolveCube(sticker, plan)) {
+            fprintf(stderr, "This position cannot be solved.\n");
+            plan.clear();
+            plan_active = false;
+            return;
+        }
+        for (size_t i = 0; i < plan.size(); ++i)
+            plan[i].face = (unsigned char)turn_index(plan[i].face);
+        plan_active = !plan.empty();
+        paused = false;
+    };
+
+    /* Whether the cube is together, and whether the player is owed a YOU WIN!
+       for putting it back together: a cube that starts solved is not a win, but
+       one that has just come back from a mess is. The window title repeats the
+       sign where a screenshot still shows it. */
+    bool cube_solved = true;
+    bool won = false;
+    auto check_solved = [&]() {
+        read_stickers();
+        const bool solved = StickersSolved(sticker);
+        const bool was_won = won;
+        if (solved && !cube_solved) won = true;
+        if (!solved) won = false;
+        cube_solved = solved;
+        if (won != was_won)
+            glfwSetWindowTitle(window, won ? "Rubik's Cube - You win!"
+                                          : "Rubik's Cube");
+    };
+
+    // Keys that do something once per press instead of for as long as held.
+    const int watched[] = {GLFW_KEY_P, GLFW_KEY_S, GLFW_KEY_SPACE,
+                           GLFW_KEY_LEFT, GLFW_KEY_RIGHT};
+    bool held[sizeof(watched) / sizeof(watched[0])] = {false};
+    auto just_pressed = [&](int key) {
+        for (size_t i = 0; i < sizeof(watched) / sizeof(watched[0]); ++i) {
+            if (watched[i] != key) continue;
+            const bool down = glfwGetKey(window, key) == GLFW_PRESS;
+            const bool fresh = down && !held[i];
+            held[i] = down;
+            return fresh;
+        }
+        return false;
+    };
 
     // Use our shader
     glUseProgram(programID);
 
     glUniform1i(TextID, 0);
-    glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
     glUniform3fv(EyeID, 1, &camera[0]);
     double last_time = glfwGetTime();
+    bool dragging = false;
+    double last_mx = 0, last_my = 0;
     do{
+        // The sign at the end of the last frame left its own programme bound.
+        glUseProgram(programID);
+
         // Keep the projection in sync with the window size
         int width, height;
         glfwGetFramebufferSize(window, &width, &height);
@@ -190,9 +351,33 @@ int main( void )
             glViewport(0, 0, width, height);
             Projection = glm::perspective(glm::radians(45.0f),
                             (float)width / (float)height, 0.1f, 100.0f);
-            MVP = Projection * View * Model;
-            glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
         }
+
+        // Drag with the left mouse button to orbit the camera around the cube
+        double mx, my;
+        glfwGetCursorPos(window, &mx, &my);
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+            if (dragging) {
+                cam_yaw -= (float)(mx - last_mx) * 0.01f;
+                cam_pitch -= (float)(my - last_my) * 0.01f;
+                const float lim = glm::radians(89.0f);
+                if (cam_pitch > lim) cam_pitch = lim;
+                if (cam_pitch < -lim) cam_pitch = -lim;
+                camera = glm::vec3(
+                        cam_dist * std::cos(cam_pitch) * std::sin(cam_yaw),
+                        cam_dist * std::sin(cam_pitch),
+                        cam_dist * std::cos(cam_pitch) * std::cos(cam_yaw));
+                View = glm::lookAt(camera, glm::vec3(0,0,0), glm::vec3(0,1,0));
+                glUniform3fv(EyeID, 1, &camera[0]);
+            }
+            dragging = true;
+        } else {
+            dragging = false;
+        }
+        last_mx = mx;
+        last_my = my;
+        MVP = Projection * View * Model;
+        glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
 
         // Time based animation, clamped so a stall doesn't skip a whole turn
         double now = glfwGetTime();
@@ -204,18 +389,43 @@ int main( void )
         // Clear the screen
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+        // Keys that start something: a scramble, a solution, a pause, or one
+        // step of a plan in either direction.
+        if (just_pressed(GLFW_KEY_P)) scramble(20);
+        if (just_pressed(GLFW_KEY_S)) solve_wanted = true;
+        if (just_pressed(GLFW_KEY_SPACE) && plan_active) paused = !paused;
+        if (just_pressed(GLFW_KEY_RIGHT) && plan_active && !rotating &&
+            plan_done < plan.size()) {
+            paused = true;
+            const FaceMove &m = plan[plan_done++];
+            start_turn(m.face, move_way(m), move_quarters(m), plan_speed);
+        }
+        if (just_pressed(GLFW_KEY_LEFT) && plan_active && !rotating &&
+            plan_done > 0) {
+            paused = true;
+            const FaceMove &m = plan[--plan_done];
+            start_turn(m.face, -move_way(m), move_quarters(m), plan_speed);
+        }
+
         if (rotating) {
-            if (step > 5) { // Rotate the whole cube
-                if (angle < glm::radians(90.0f)) {
-                    float delta = turn_step(angle, turn_speed, dt);
-                    angle += delta;
+            if (angle < target) {
+                float delta = turn_step(angle, target, speed, dt);
+                angle += delta;
+                if (step > 5) { // Rotate the whole cube
                     glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
                         delta * ccw, dir[step - 5]);
                     for (int i = 0; i < 26; ++i)
                         cube[i]->AddAngle(rotate_speed);
                 } else {
-                    rotating = false;
-                    angle = 0;
+                    glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
+                            delta * ccw, dir[step]);
+                    for (int i = 0; i < 9; ++i)
+                        cube[cubeidx[cubeface[step][i]]]->AddAngle(rotate_speed);
+                }
+            } else {
+                rotating = false;
+                angle = 0;
+                if (step > 5) { // Rotate the whole cube
                     for (int i = 0; i < 26; ++i)
                         cube[i]->FitAngle();
                     // After rotation, Left becomes Back, ... , etc.
@@ -229,42 +439,51 @@ int main( void )
                         dir[key_idx[step - 5 + ccw][i]] =
                             dir[key_idx[step - 5 + ccw][i + 1]];
                     dir[key_idx[step - 5 + ccw][3]] = tmpdir;
-                }
-            } else {  // if (step > 5)
-                if (angle < glm::radians(90.0f)) {
-                    float delta = turn_step(angle, turn_speed, dt);
-                    angle += delta;
-                    glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
-                            delta * ccw, dir[step]);
-                    for (int i = 0; i < 9; ++i)
-                        cube[cubeidx[cubeface[step][i]]]->AddAngle(rotate_speed);
                 } else {
-                    rotating = false;
-                    angle = 0;
                     for (int i = 0; i < 9; ++i)
                         cube[cubeidx[cubeface[step][i]]]->FitAngle();
-                    rotate_cube(cubeidx, cubeface[step]);
-                    if (ccw == -1) {
+                    // Counter clockwise is one step round, clockwise is three.
+                    const int times = ((ccw > 0 ? 1 : 3) * quarter_turns) % 4;
+                    for (int i = 0; i < times; ++i)
                         rotate_cube(cubeidx, cubeface[step]);
-                        rotate_cube(cubeidx, cubeface[step]);
-                    }
+                    check_solved();
                 }
             }
+        } else if (solve_wanted) {
+            // Solving waits for the turn in flight, so what is solved is what
+            // the player sees.
+            solve_wanted = false;
+            solve();
         } else {
+            int turn = -1;
             for (int i = 0; i < 8; ++i)
                 if (glfwGetKey( window, control_keys[i]) == GLFW_PRESS){
-                    step = i;
-                    rotating = true;
-                    ccw = 1;  // Counter Clock Wise
+                    turn = i;
                     break;
                 }
-            if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) {
-                ccw = -1;   // Clock Wise
+            if (turn >= 0) {
+                // Turning a face by hand takes over from a plan.
+                plan_active = false;
+                const int direction =
+                    glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? -1 : 1;
+                start_turn(turn, direction, 1, turn_speed);
+            } else if (plan_active) {
+                if (paused) {
+                    // nothing until the player asks for it
+                } else if (plan_done < plan.size()) {
+                    const FaceMove &m = plan[plan_done++];
+                    start_turn(m.face, move_way(m), move_quarters(m), plan_speed);
+                } else {
+                    plan_active = false;
+                }
             }
         }
 
         for (int i = 0; i < 26; ++i)
             cube[i]->Render();
+        if (won)
+            sign->Draw("YOU WIN!", width, height, height * 0.07f,
+                       (float)height / 110.0f);
         // Swap buffers
         glfwSwapBuffers(window);
         glfwPollEvents();
@@ -274,6 +493,7 @@ int main( void )
            glfwWindowShouldClose(window) == 0 );
     for (int i = 0; i < 26; ++i)
         delete cube[i];
+    delete sign;
     // Cleanup VBO and shader
     glDeleteProgram(programID);
     glDeleteVertexArrays(1, &VertexArrayID);
@@ -285,4 +505,3 @@ int main( void )
 
     return 0;
 }
-

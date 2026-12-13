@@ -5,7 +5,20 @@
 #include <cstdio>
 #include <vector>
 
+#include "cube.hpp"
+
 static const int CAP_RINGS = 2;
+
+/* The six faces of a cubie in the order this file numbers them, with the axis
+   each one faces along and the side of that axis. -x, +x, -z, +z, +y, -y. */
+static const int FACE_AXIS[6] = {0, 0, 2, 2, 1, 1};
+static const int FACE_SIGN[6] = {-1, 1, -1, 1, 1, -1};
+
+// What colour a face has: green, blue, orange, red, white, yellow, which are
+// the left, right, back, front, up and down faces of the solved cube.
+static const unsigned char FACE_COLOR[6] = {
+    FACE_L, FACE_R, FACE_B, FACE_F, FACE_U, FACE_D,
+};
 
 OneCube::OneCube(float x, float y, float z): vbo(0),
     px(x), py(y), pz(z), angle(glm::mat4(1.0f)), theta(0), vcount(0)
@@ -47,8 +60,6 @@ void OneCube::Init(GLuint m)
     const bool outer[6] = {
         px < -0.5f, px > 0.5f, pz < -0.5f, pz > 0.5f, py > 0.5f, py < -0.5f,
     };
-    static const int faxis[6] = {0, 0, 2, 2, 1, 1};      // -x, +x, -z, +z, +y, -y
-    static const int fsign[6] = {-1, 1, -1, 1, 1, -1};
     static const int faceidx[3][2] = {{0, 1}, {5, 4}, {2, 3}};  // [axis][sign > 0]
 
     /* A face that points at a neighbour is only ever seen edge on, through the
@@ -88,7 +99,7 @@ void OneCube::Init(GLuint m)
     };
 
     for (int i = 0; i < 6; ++i) {
-        const int n = faxis[i], u = (n + 1) % 3, v = (n + 2) % 3;
+        const int n = FACE_AXIS[i], u = (n + 1) % 3, v = (n + 2) % 3;
 
         /* Where the two families of edges end up on the hull (su and sv are
            whichever side of the face that is) and in which sticker colour. A
@@ -117,7 +128,7 @@ void OneCube::Init(GLuint m)
         for (int c = 0; c < 4; ++c) {
             const int a = corner[c][0], b = corner[c][1];
             GLfloat p[3];
-            p[n] = (GLfloat)fsign[i] * CS;
+            p[n] = (GLfloat)FACE_SIGN[i] * CS;
             if (!outer[i] && outer[faceidx[u][a > 0]] && outer[faceidx[v][b > 0]]) {
                 /* The round between the two faces next to this corner, seen in
                    the plane of this face: an arc from the u side to the v side
@@ -315,6 +326,28 @@ void OneCube::Render()
 void OneCube::AddAngle(const glm::mat4& a)
 {
     angle = a * angle;
+}
+
+const glm::mat4& OneCube::Angle(void) const
+{
+    return angle;
+}
+
+/* Which sticker this cubie shows towards a world direction. The direction is
+   one of the six axis directions, and the sticker colours were painted along
+   the local faces in Init, so this is the local face the direction came from
+   after the cubie's accumulated turns. */
+unsigned char OneCube::StickerToward(const int dir[3]) const
+{
+    for (int i = 0; i < 6; ++i) {
+        // FACE_AXIS[i] picks the column of the rotation, FACE_SIGN[i] the end.
+        int turned[3];
+        for (int k = 0; k < 3; ++k)
+            turned[k] = (int)std::lround(angle[FACE_AXIS[i]][k]) * FACE_SIGN[i];
+        if (turned[0] == dir[0] && turned[1] == dir[1] && turned[2] == dir[2])
+            return FACE_COLOR[i];
+    }
+    return FACE_COLOR[0];
 }
 
 void OneCube::FitAngle(void)

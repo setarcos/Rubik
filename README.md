@@ -5,7 +5,8 @@ was borrowed from [opengl-tutorials](http://www.opengl-tutorial.org/).
 
 It started as a playground for experimenting with OpenGL, so it is small on
 purpose: 26 cubies, one vertex buffer each, a hand written face turn
-implementation, and no solver.
+implementation, and a two phase solver that can scramble the cube and put it
+back together again.
 
 ## Build
 
@@ -32,7 +33,8 @@ make
 ```
 
 Run it from the repository root: the shaders (`VertShader.sl`,
-`FragShader.sl`) and the texture (`r.bmp`) are opened by relative path.
+`FragShader.sl`, `TextVert.sl`, `TextFrag.sl`) and the texture (`r.bmp`) are
+opened by relative path.
 
 ## Controls
 
@@ -43,6 +45,11 @@ Run it from the repository root: the shaders (`VertShader.sl`,
 | `F` / `B` | turn the front / back face |
 | `A` / `W` | rotate the whole cube |
 | `Shift` (hold) | turn the other way round |
+| `P` | scramble: twenty random turns |
+| `S` | solve: find a way back and play it |
+| `Space` | pause or resume a scramble or a solve |
+| `Left` / `Right` | step one turn back / on through a plan |
+| Left mouse drag | orbit the camera around the cube |
 | `Esc` | quit |
 
 A face turn is counter-clockwise seen from outside that face, clockwise with
@@ -52,10 +59,30 @@ The letters refer to the layers as they currently sit, not to the sticker
 colours: after rotating the whole cube, `F` still turns the layer that faces
 the front of the scene.
 
+## Scrambling and solving
+
+`P` turns twenty random layers, and `S` looks for a way back and plays it. Both
+are played one turn at a time, at twice the speed of a hand turn; `Space`
+pauses, and the arrow keys take the plan a turn at a time in either direction.
+Turning a face by hand throws the rest of the plan away and gives the cube back
+to you.
+
+The solver is Kociemba's two phase algorithm on the 54 stickers: it drives the
+cube into the group where every corner and edge is oriented and the four slice
+edges are in the slice, then finishes from there. It builds its distance tables
+the first time it is asked, which takes about half a second, and then finds a
+solution of about twenty turns in a few hundredths of a second on average, a
+second at worst.
+
+When the cube comes back together the window title says so and a `YOU WIN!`
+sign is drawn over the scene, from the 5x7 bitmap font in `text.cpp`.
+
 ## Notes
 
 - A quarter turn takes 0.5 s; the animation is time based, so it runs at the
   same speed whatever the frame rate.
+- `cube.cpp` holds no OpenGL at all: it deals in sticker colours and quarter
+  turns, so the solver can be driven without a window.
 - Every cubie owns a VBO and a 4x4 rotation matrix. A face turn applies the
   same rotation to the 9 affected cubies and then permutes the cubie ids of
   that layer.
