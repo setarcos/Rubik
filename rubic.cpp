@@ -250,26 +250,28 @@ int main( void )
         return face;
     };
 
-    /* A scramble or a solution, played one turn at a time, both kept as turn
-       code indices so playing them needs no further thought. The player may
-       pause it, step through it in either direction, or simply take over by
-       turning a face by hand, which drops the rest of it. */
-    std::vector<FaceMove> plan;
-    size_t plan_done = 0;
-    bool plan_active = false;
+    /* Every face turn ever applied since the last scramble, as layer indices
+       and quarter turns. hist_pos is how many of them are on the cube: moves
+       before it can be undone, moves after it can be redone. A solution is
+       appended after hist_pos and then played forward like a redo. */
+    std::vector<FaceMove> history;
+    size_t hist_pos = 0;
+    bool auto_play = false;
     bool paused = false;
     bool solve_wanted = false;
+    int pending_nav = 0;
 
     // A scramble is twenty turns of the layers, never the same layer twice in a
     // row, which is enough shuffling to look like a proper mess. It is applied
-    // straight away rather than played back as a plan: the player asked for a
-    // mess, not for the shuffling to be watched.
+    // straight away rather than played back: the player asked for a mess, not
+    // for the shuffling to be watched. It is the only thing that wipes history.
     srand((unsigned)time(NULL));
     auto scramble = [&](int turns) {
-        plan.clear();
-        plan_done = 0;
-        plan_active = false;
+        history.clear();
+        hist_pos = 0;
+        auto_play = false;
         paused = false;
+        pending_nav = 0;
         int last = -1;
         for (int i = 0; i < turns; ++i) {
             int face;
@@ -294,18 +296,19 @@ int main( void )
 
     auto solve = [&]() {
         read_stickers();
-        plan.clear();
-        plan_done = 0;
+        std::vector<FaceMove> plan;
         if (!SolveCube(sticker, plan)) {
             fprintf(stderr, "This position cannot be solved.\n");
-            plan.clear();
-            plan_active = false;
+            auto_play = false;
             return;
         }
         for (size_t i = 0; i < plan.size(); ++i)
             plan[i].face = (unsigned char)turn_index(plan[i].face);
-        plan_active = !plan.empty();
+        history.resize(hist_pos);
+        history.insert(history.end(), plan.begin(), plan.end());
+        auto_play = !plan.empty();
         paused = false;
+        pending_nav = 0;
     };
 
     /* Whether the cube is together, and whether the player is owed a YOU WIN!
@@ -401,24 +404,21 @@ int main( void )
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         // Keys that start something: a scramble, a solution, a pause, or one
-        // step of a plan in either direction.
+        // step through history in either direction. A step pressed during a
+        // turn is remembered and taken as soon as that turn lands.
         if (just_pressed(GLFW_KEY_P) && !rotating) {
             scramble(20);
             check_solved();
         }
         if (just_pressed(GLFW_KEY_S)) solve_wanted = true;
-        if (just_pressed(GLFW_KEY_SPACE) && plan_active) paused = !paused;
-        if (just_pressed(GLFW_KEY_RIGHT) && plan_active && !rotating &&
-            plan_done < plan.size()) {
+        if (just_pressed(GLFW_KEY_SPACE) && auto_play) paused = !paused;
+        if (just_pressed(GLFW_KEY_RIGHT) && hist_pos < history.size()) {
             paused = true;
-            const FaceMove &m = plan[plan_done++];
-            start_turn(m.face, move_way(m), move_quarters(m), plan_speed);
+            pending_nav = 1;
         }
-        if (just_pressed(GLFW_KEY_LEFT) && plan_active && !rotating &&
-            plan_done > 0) {
+        if (just_pressed(GLFW_KEY_LEFT) && hist_pos > 0) {
             paused = true;
-            const FaceMove &m = plan[--plan_done];
-            start_turn(m.face, -move_way(m), move_quarters(m), plan_speed);
+            pending_nav = -1;
         }
 
         if (rotating) {
@@ -468,6 +468,17 @@ int main( void )
             // the player sees.
             solve_wanted = false;
             solve();
+        } else if (pending_nav != 0) {
+            // Step one turn back or forward through history.
+            if (pending_nav < 0 && hist_pos > 0) {
+                FaceMove m = history[--hist_pos];
+                m.quarter = -m.quarter;
+                start_turn(m.face, move_way(m), move_quarters(m), plan_speed);
+            } else if (pending_nav > 0 && hist_pos < history.size()) {
+                const FaceMove &m = history[hist_pos++];
+                start_turn(m.face, move_way(m), move_quarters(m), plan_speed);
+            }
+            pending_nav = 0;
         } else {
             int turn = -1;
             for (int i = 0; i < 8; ++i)
@@ -476,19 +487,29 @@ int main( void )
                     break;
                 }
             if (turn >= 0) {
-                // Turning a face by hand takes over from a plan.
-                plan_active = false;
+                // Turning the cube or a face by hand takes over from the
+                // automatic playback, but leaves the history intact.
+                auto_play = false;
                 const int direction =
                     glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? -1 : 1;
+                if (turn <= 5) {
+                    // A new turn starts a new branch: anything undone is gone.
+                    history.resize(hist_pos);
+                    FaceMove m;
+                    m.face = (unsigned char)turn;
+                    m.quarter = (signed char)direction;
+                    history.push_back(m);
+                    ++hist_pos;
+                }
                 start_turn(turn, direction, 1, turn_speed);
-            } else if (plan_active) {
+            } else if (auto_play) {
                 if (paused) {
                     // nothing until the player asks for it
-                } else if (plan_done < plan.size()) {
-                    const FaceMove &m = plan[plan_done++];
+                } else if (hist_pos < history.size()) {
+                    const FaceMove &m = history[hist_pos++];
                     start_turn(m.face, move_way(m), move_quarters(m), plan_speed);
                 } else {
-                    plan_active = false;
+                    auto_play = false;
                 }
             }
         }

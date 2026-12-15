@@ -48,7 +48,7 @@ opened by relative path.
 | `P` | scramble: twenty random turns, applied at once |
 | `S` | solve: find a way back and play it |
 | `Space` | pause or resume a scramble or a solve |
-| `Left` / `Right` | step one turn back / on through a plan |
+| `Left` / `Right` | undo / redo one turn of history |
 | Left mouse drag | orbit the camera around the cube |
 | `Esc` | quit |
 
@@ -62,10 +62,11 @@ the front of the scene.
 ## Scrambling and solving
 
 `P` turns twenty random layers and drops the result on the cube in one go, with
-no animation and no plan to pause or step through. `S` looks for a way back and
-plays it one turn at a time, at twice the speed of a hand turn; `Space` pauses,
-and the arrow keys take the plan a turn at a time in either direction. Turning a
-face by hand drops the rest of the plan and gives the cube back to you.
+no animation, and clears the turn history. `S` looks for a way back and plays
+it one turn at a time, at twice the speed of a hand turn; `Space` pauses.
+`Left` / `Right` undo and redo one turn of history at any time, including after
+a solution has finished or a `YOU WIN!` is showing. Every face turn, hand or
+automatic, goes into that history; only `P` clears it.
 
 The solver is Kociemba's two phase algorithm on the 54 stickers: it drives the
 cube into the group where every corner and edge is oriented and the four slice
