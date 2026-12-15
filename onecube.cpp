@@ -37,7 +37,7 @@ void OneCube::Init(GLuint m)
     {
         0.0f, 1.0f, 0.0f, // Green
         0.0f, 0.0f, 1.0f, // Blue
-        1.0f, 0.5f, 0.0f, // Oriange
+        1.45f, 0.45f, 0.0f, // Oriange
         1.0f, 0.0f, 0.0f, // Red
         1.0f, 1.0f, 1.0f, // White
         1.0f, 1.0f, 0.0f, // Yellow
