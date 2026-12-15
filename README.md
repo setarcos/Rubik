@@ -50,6 +50,7 @@ opened by relative path.
 | `Space` | pause or resume a scramble or a solve |
 | `Left` / `Right` | undo / redo one turn of history |
 | Left mouse drag | orbit the camera around the cube |
+| `O` | reset the camera to its starting position |
 | `Esc` | quit |
 
 A face turn is counter-clockwise seen from outside that face, clockwise with

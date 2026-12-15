@@ -154,8 +154,10 @@ int main( void )
     // Camera matrix : orbit around the origin at a fixed distance, so a mouse
     // drag only changes the two angles below.
     const float cam_dist = glm::length(glm::vec3(3.0f, 2.5f, 3.5f));
-    float cam_yaw = std::atan2(3.0f, 3.5f);
-    float cam_pitch = std::asin(2.5f / cam_dist);
+    const float home_yaw = std::atan2(3.0f, 3.5f);
+    const float home_pitch = std::asin(2.5f / cam_dist);
+    float cam_yaw = home_yaw;
+    float cam_pitch = home_pitch;
     glm::vec3 camera(cam_dist * std::cos(cam_pitch) * std::sin(cam_yaw),
                      cam_dist * std::sin(cam_pitch),
                      cam_dist * std::cos(cam_pitch) * std::cos(cam_yaw));
@@ -331,7 +333,7 @@ int main( void )
 
     // Keys that do something once per press instead of for as long as held.
     const int watched[] = {GLFW_KEY_P, GLFW_KEY_S, GLFW_KEY_SPACE,
-                           GLFW_KEY_LEFT, GLFW_KEY_RIGHT};
+                           GLFW_KEY_LEFT, GLFW_KEY_RIGHT, GLFW_KEY_O};
     bool held[sizeof(watched) / sizeof(watched[0])] = {false};
     auto just_pressed = [&](int key) {
         for (size_t i = 0; i < sizeof(watched) / sizeof(watched[0]); ++i) {
@@ -390,6 +392,17 @@ int main( void )
         }
         last_mx = mx;
         last_my = my;
+        // Put the camera back where it started.
+        if (just_pressed(GLFW_KEY_O)) {
+            cam_yaw = home_yaw;
+            cam_pitch = home_pitch;
+            camera = glm::vec3(
+                    cam_dist * std::cos(cam_pitch) * std::sin(cam_yaw),
+                    cam_dist * std::sin(cam_pitch),
+                    cam_dist * std::cos(cam_pitch) * std::cos(cam_yaw));
+            View = glm::lookAt(camera, glm::vec3(0,0,0), glm::vec3(0,1,0));
+            glUniform3fv(EyeID, 1, &camera[0]);
+        }
         MVP = Projection * View * Model;
         glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &MVP[0][0]);
 
