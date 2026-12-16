@@ -51,7 +51,7 @@ opened by relative path.
 | `Left` / `Right` | undo / redo one turn of history |
 | Left mouse drag | orbit the camera around the cube |
 | `O` | reset the camera to its starting position |
-| `Esc` | quit |
+| `Esc` | quit and save |
 
 A face turn is counter-clockwise seen from outside that face, clockwise with
 `Shift` held. Holding a key keeps turning.
@@ -81,6 +81,9 @@ sign is drawn over the scene, from the 5x7 bitmap font in `text.cpp`.
 
 ## Notes
 
+- Quitting with `Esc` (or closing the window) writes the cube, the camera
+  and the turn history to `rubik.state`, and the next run picks up where it
+  left off. A turn still animating is finished before the state is written.
 - A quarter turn takes 0.5 s; the animation is time based, so it runs at the
   same speed whatever the frame rate.
 - `cube.cpp` holds no OpenGL at all: it deals in sticker colours and quarter

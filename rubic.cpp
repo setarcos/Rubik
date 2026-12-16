@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <cmath>
 #include <ctime>
+#include <fstream>
+#include <iomanip>
+#include <string>
 #include <vector>
 
 // Include GLEW
@@ -331,6 +334,173 @@ int main( void )
                                           : "Rubik's Cube");
     };
 
+    // Add a slice of an in-flight turn to the cubies it moves.
+    auto apply_turn = [&](float delta) {
+        if (step > 5) { // Rotate the whole cube
+            glm::mat4 r = glm::rotate(glm::mat4(1.0f),
+                    delta * ccw, dir[step - 5]);
+            for (int i = 0; i < 26; ++i)
+                cube[i]->AddAngle(r);
+        } else {
+            glm::mat4 r = glm::rotate(glm::mat4(1.0f),
+                    delta * ccw, dir[step]);
+            for (int i = 0; i < 9; ++i)
+                cube[cubeidx[cubeface[step][i]]]->AddAngle(r);
+        }
+    };
+
+    // Land the turn in flight: snap the cubies, commit the layer to cubeidx
+    // and, for a whole cube turn, carry the keys and axes round with it.
+    auto finish_turn = [&]() {
+        rotating = false;
+        angle = 0;
+        if (step > 5) { // Rotate the whole cube
+            for (int i = 0; i < 26; ++i)
+                cube[i]->FitAngle();
+            // After rotation, Left becomes Back, ... , etc.
+            int tmp = control_keys[key_idx[step - 5 + ccw][0]];
+            for (int i = 0; i < 3; ++i)
+                control_keys[key_idx[step - 5 + ccw][i]] =
+                    control_keys[key_idx[step - 5 + ccw][i + 1]];
+            control_keys[key_idx[step- 5 + ccw][3]] = tmp;
+            glm::vec3 tmpdir = dir[key_idx[step - 5 + ccw][0]];
+            for (int i = 0; i < 3; ++i)
+                dir[key_idx[step - 5 + ccw][i]] =
+                    dir[key_idx[step - 5 + ccw][i + 1]];
+            dir[key_idx[step - 5 + ccw][3]] = tmpdir;
+        } else {
+            for (int i = 0; i < 9; ++i)
+                cube[cubeidx[cubeface[step][i]]]->FitAngle();
+            // Counter clockwise is one step round, clockwise is three.
+            const int times = ((ccw > 0 ? 1 : 3) * quarter_turns) % 4;
+            for (int i = 0; i < times; ++i)
+                rotate_cube(cubeidx, cubeface[step]);
+            check_solved();
+        }
+    };
+
+    const char *save_path = "rubik.state";
+
+    auto save_state = [&]() {
+        std::ofstream out(save_path);
+        if (!out) return;
+        out << std::setprecision(9);
+        out << "rubik save 1\n";
+        out << "camera " << cam_yaw << ' ' << cam_pitch << '\n';
+        out << "flags " << won << ' ' << cube_solved << ' '
+            << auto_play << ' ' << paused << '\n';
+        out << "cubeidx";
+        for (int i = 0; i < 26; ++i) out << ' ' << (int)cubeidx[i];
+        out << "\nangles\n";
+        for (int i = 0; i < 26; ++i) {
+            const glm::mat4 &a = cube[i]->Angle();
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                    out << ' ' << (int)std::lround(a[r][c]);
+            out << '\n';
+        }
+        out << "dir";
+        for (int i = 0; i < 6; ++i)
+            for (int k = 0; k < 3; ++k) out << ' ' << (int)dir[i][k];
+        out << "\nkeys";
+        for (int i = 0; i < 8; ++i) out << ' ' << control_keys[i];
+        out << "\nhist " << hist_pos << ' ' << history.size() << '\n';
+        for (size_t i = 0; i < history.size(); ++i)
+            out << (int)history[i].face << ' '
+                << (int)history[i].quarter << '\n';
+    };
+
+    auto load_state = [&]() -> bool {
+        std::ifstream in(save_path);
+        if (!in) return false;
+        std::string magic, word;
+        int version;
+        if (!(in >> magic >> word >> version) || magic != "rubik" ||
+            word != "save" || version != 1)
+            return false;
+
+        float yaw, pitch;
+        if (!(in >> word) || word != "camera" || !(in >> yaw >> pitch))
+            return false;
+
+        int w, cs, ap, ps;
+        if (!(in >> word) || word != "flags" ||
+            !(in >> w >> cs >> ap >> ps))
+            return false;
+
+        unsigned char ci[26];
+        if (!(in >> word) || word != "cubeidx") return false;
+        for (int i = 0; i < 26; ++i) {
+            int v;
+            if (!(in >> v) || v < 0 || v > 25) return false;
+            ci[i] = (unsigned char)v;
+        }
+
+        float ang[26][16];
+        if (!(in >> word) || word != "angles") return false;
+        for (int i = 0; i < 26; ++i)
+            for (int k = 0; k < 16; ++k)
+                if (!(in >> ang[i][k])) return false;
+
+        float dr[6][3];
+        if (!(in >> word) || word != "dir") return false;
+        for (int i = 0; i < 6; ++i)
+            for (int k = 0; k < 3; ++k)
+                if (!(in >> dr[i][k])) return false;
+
+        int keys[8];
+        if (!(in >> word) || word != "keys") return false;
+        for (int i = 0; i < 8; ++i)
+            if (!(in >> keys[i])) return false;
+
+        size_t hp, hn;
+        if (!(in >> word) || word != "hist" || !(in >> hp >> hn))
+            return false;
+        std::vector<FaceMove> hist;
+        for (size_t i = 0; i < hn; ++i) {
+            int face, quarter;
+            if (!(in >> face >> quarter) || face < 0 || face > 5 ||
+                quarter < -2 || quarter > 2 || quarter == 0)
+                return false;
+            FaceMove m;
+            m.face = (unsigned char)face;
+            m.quarter = (signed char)quarter;
+            hist.push_back(m);
+        }
+        if (hp > hist.size()) return false;
+
+        // Everything read cleanly, so put it all back.
+        cam_yaw = yaw;
+        cam_pitch = pitch;
+        camera = glm::vec3(
+                cam_dist * std::cos(cam_pitch) * std::sin(cam_yaw),
+                cam_dist * std::sin(cam_pitch),
+                cam_dist * std::cos(cam_pitch) * std::cos(cam_yaw));
+        View = glm::lookAt(camera, glm::vec3(0,0,0), glm::vec3(0,1,0));
+        won = w != 0;
+        cube_solved = cs != 0;
+        auto_play = ap != 0;
+        paused = ps != 0;
+        for (int i = 0; i < 26; ++i)
+            cubeidx[i] = ci[i];
+        for (int i = 0; i < 26; ++i) {
+            glm::mat4 m(1.0f);
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                    m[r][c] = ang[i][r * 4 + c];
+            cube[i]->SetAngle(m);
+        }
+        for (int i = 0; i < 6; ++i)
+            dir[i] = glm::vec3(dr[i][0], dr[i][1], dr[i][2]);
+        for (int i = 0; i < 8; ++i)
+            control_keys[i] = keys[i];
+        history = hist;
+        hist_pos = hp;
+        glfwSetWindowTitle(window, won ? "Rubik's Cube - You win!"
+                                      : "Rubik's Cube");
+        return true;
+    };
+
     // Keys that do something once per press instead of for as long as held.
     const int watched[] = {GLFW_KEY_P, GLFW_KEY_S, GLFW_KEY_SPACE,
                            GLFW_KEY_LEFT, GLFW_KEY_RIGHT, GLFW_KEY_O};
@@ -345,6 +515,8 @@ int main( void )
         }
         return false;
     };
+
+    load_state();
 
     // Use our shader
     glUseProgram(programID);
@@ -438,43 +610,9 @@ int main( void )
             if (angle < target) {
                 float delta = turn_step(angle, target, speed, dt);
                 angle += delta;
-                if (step > 5) { // Rotate the whole cube
-                    glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
-                        delta * ccw, dir[step - 5]);
-                    for (int i = 0; i < 26; ++i)
-                        cube[i]->AddAngle(rotate_speed);
-                } else {
-                    glm::mat4 rotate_speed = glm::rotate(glm::mat4(1.0f),
-                            delta * ccw, dir[step]);
-                    for (int i = 0; i < 9; ++i)
-                        cube[cubeidx[cubeface[step][i]]]->AddAngle(rotate_speed);
-                }
+                apply_turn(delta);
             } else {
-                rotating = false;
-                angle = 0;
-                if (step > 5) { // Rotate the whole cube
-                    for (int i = 0; i < 26; ++i)
-                        cube[i]->FitAngle();
-                    // After rotation, Left becomes Back, ... , etc.
-                    int tmp = control_keys[key_idx[step - 5 + ccw][0]];
-                    for (int i = 0; i < 3; ++i)
-                        control_keys[key_idx[step - 5 + ccw][i]] =
-                            control_keys[key_idx[step - 5 + ccw][i + 1]];
-                    control_keys[key_idx[step- 5 + ccw][3]] = tmp;
-                    glm::vec3 tmpdir = dir[key_idx[step - 5 + ccw][0]];
-                    for (int i = 0; i < 3; ++i)
-                        dir[key_idx[step - 5 + ccw][i]] =
-                            dir[key_idx[step - 5 + ccw][i + 1]];
-                    dir[key_idx[step - 5 + ccw][3]] = tmpdir;
-                } else {
-                    for (int i = 0; i < 9; ++i)
-                        cube[cubeidx[cubeface[step][i]]]->FitAngle();
-                    // Counter clockwise is one step round, clockwise is three.
-                    const int times = ((ccw > 0 ? 1 : 3) * quarter_turns) % 4;
-                    for (int i = 0; i < times; ++i)
-                        rotate_cube(cubeidx, cubeface[step]);
-                    check_solved();
-                }
+                finish_turn();
             }
         } else if (solve_wanted) {
             // Solving waits for the turn in flight, so what is solved is what
@@ -539,6 +677,13 @@ int main( void )
     } // Check if the ESC key was pressed or the window was closed
     while( glfwGetKey(window, GLFW_KEY_ESCAPE ) != GLFW_PRESS &&
            glfwWindowShouldClose(window) == 0 );
+    // Land a turn still in flight so the saved cube has no half turn in it,
+    // then write the cube, the camera and the history for the next run.
+    if (rotating) {
+        apply_turn(target - angle);
+        finish_turn();
+    }
+    save_state();
     for (int i = 0; i < 26; ++i)
         delete cube[i];
     delete sign;

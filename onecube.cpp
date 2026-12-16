@@ -328,6 +328,11 @@ void OneCube::AddAngle(const glm::mat4& a)
     angle = a * angle;
 }
 
+void OneCube::SetAngle(const glm::mat4& a)
+{
+    angle = a;
+}
+
 const glm::mat4& OneCube::Angle(void) const
 {
     return angle;

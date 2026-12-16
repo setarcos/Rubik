@@ -17,6 +17,7 @@ class OneCube
         void Init(GLuint m);
         void Render();
         void AddAngle(const glm::mat4& a);
+        void SetAngle(const glm::mat4& a);
         void FitAngle(void);
         // The turns this cubie has accumulated.
         const glm::mat4& Angle(void) const;
